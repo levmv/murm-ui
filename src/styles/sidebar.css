@@ -269,6 +269,13 @@
 	text-overflow: ellipsis;
 }
 
+.mur-sidebar-item-end {
+	display: inline-flex;
+	align-items: center;
+	flex: 0 0 auto;
+	margin-inline-start: auto;
+}
+
 .mur-sidebar-item-link:focus-visible {
 	outline: 2px solid var(--mur-text);
 	outline-offset: -2px;

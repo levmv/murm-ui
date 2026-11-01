@@ -79,6 +79,13 @@ export interface SidebarConfig<T extends SidebarSession = SidebarSession> {
 	onDelete?: (id: string) => void | Promise<void>;
 	onLoadMore?: () => void | Promise<void>;
 	getHref?: (id: string) => string;
+	/** Optional, non-interactive content after the title, inside the link.
+	 * Return current to preserve the element, a new element to replace it, or null
+	 * to remove it. Called on each row update; current is null initially and after removal.
+	 * Keep synchronous, without subscriptions or external resources.
+	 * Sidebar adds .mur-sidebar-item-end directly to the element for layout.
+	 */
+	renderItemEnd?: (session: T, current: HTMLElement | null) => HTMLElement | null;
 	/** No limit by default; the application enforces its own policy. */
 	pinLimit?: number;
 	menu?: (defaults: readonly SidebarMenuItem[], session: T) => readonly SidebarMenuItem[];
@@ -100,6 +107,7 @@ interface Row<T extends SidebarSession> {
 	el: HTMLElement;
 	link: HTMLAnchorElement;
 	title: HTMLElement;
+	end?: HTMLElement;
 	pin?: HTMLElement;
 	options?: HTMLButtonElement;
 	edit?: { input: HTMLInputElement; originalTitle: string };
@@ -444,6 +452,15 @@ export class Sidebar<T extends SidebarSession = SidebarSession> {
 		} else if (!session.isPinned && row.pin) {
 			row.pin.remove();
 			row.pin = undefined;
+		}
+		if (this.config.renderItemEnd) {
+			const end = this.config.renderItemEnd(session, row.end ?? null);
+			if (end !== (row.end ?? null)) {
+				row.end?.remove();
+				row.end = end ?? undefined;
+				if (end) link.appendChild(end);
+			}
+			if (end && !end.classList.contains("mur-sidebar-item-end")) end.classList.add("mur-sidebar-item-end");
 		}
 		const items = this.menuItems(row);
 		if (items.length) {

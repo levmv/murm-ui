@@ -155,6 +155,8 @@ Use `header`, `footer` and `links` for additional panel content. `open()`, `clos
 
 A link with `placement: "header"` is shown as an icon in the header; the collapsed rail keeps it among the actions.
 
+`renderItemEnd(session, current)` adds a non-interactive badge or status indicator inside a session's link. Return an element to show it, update and return `current` to reuse it, or return `null` to remove it. The callback runs on every row update; keep it synchronous, without subscriptions or external resources.
+
 Rail icons are centered within `--mur-sidebar-rail-width`. `.mur-sidebar-nav-btn` buttons in `footer` align with them; a header logo mark aligns when it is 2rem narrower than the rail (24px by default).
 
 ## Plugins

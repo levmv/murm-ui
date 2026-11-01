@@ -172,6 +172,7 @@ test("keeps row and open menu identity on polling, with no DOM writes for unchan
 	sidebar.update({ sessions, activeId: id });
 	const row = container.querySelector<HTMLElement>(".mur-sidebar-item")!;
 	const link = row.querySelector<HTMLAnchorElement>("a")!;
+	assert.equal(row.querySelector(".mur-sidebar-item-end"), null);
 	const modified = new document.defaultView!.MouseEvent("click", { ctrlKey: true, cancelable: true, bubbles: true });
 	link.dispatchEvent(modified);
 	assert.equal(modified.defaultPrevented, false);
@@ -234,6 +235,121 @@ test("preserves a rename draft and selection through reordering and remote title
 	next.dispatchEvent(new document.defaultView!.Event("blur"));
 	assert.deepEqual(renamed, ["Saved"]);
 	assert.equal(container.querySelectorAll(".mur-sidebar-item-title")[1].textContent, "Saved");
+});
+
+test("updates application-owned row content in place without disturbing links, menus or rename drafts", () => {
+	const container = installDom();
+	interface Session extends SidebarSession {
+		count: number;
+	}
+	const selected: string[] = [];
+	const sidebar = new Sidebar<Session>({
+		container,
+		onSelect: (id) => {
+			selected.push(id);
+		},
+		onRename: () => {},
+		renderItemEnd: (session, current) => {
+			if (!session.count) return null;
+			const end = current ?? document.createElement("span");
+			const text = String(session.count);
+			if (end.textContent !== text) end.textContent = text;
+			return end;
+		},
+	});
+	try {
+		const sessions = [
+			{ id: "a", title: "One", count: 2, isPinned: true },
+			{ id: "b", title: "Two", count: 0 },
+		];
+		sidebar.update({ sessions });
+		const row = container.querySelector<HTMLElement>('.mur-sidebar-item[data-session-id="a"]')!;
+		const link = row.querySelector<HTMLAnchorElement>("a")!;
+		const end = link.querySelector<HTMLElement>(".mur-sidebar-item-end")!;
+		assert.equal(end.previousElementSibling?.className, "mur-sidebar-item-title");
+		assert.equal(end.textContent, "2");
+		end.click();
+		assert.deepEqual(selected, ["a"]);
+		row.querySelector<HTMLButtonElement>(".mur-sidebar-options-btn")!.click();
+		const menuButton = container.querySelector<HTMLButtonElement>(".mur-dropdown-item")!;
+		menuButton.focus();
+		const observer = new document.defaultView!.MutationObserver(() => {});
+		observer.observe(container, { attributes: true, childList: true, characterData: true, subtree: true });
+		sidebar.update({ sessions: sessions.map((session) => ({ ...session })) });
+		assert.equal(observer.takeRecords().length, 0);
+		observer.disconnect();
+		sidebar.update({ sessions: [sessions[1], { ...sessions[0], count: 3 }] });
+		assert.equal(container.querySelectorAll(".mur-sidebar-item")[1], row);
+		assert.equal(link.lastElementChild, end);
+		assert.equal(end.textContent, "3");
+		assert.equal(document.activeElement, menuButton);
+		menuButton.click();
+		const input = row.querySelector<HTMLInputElement>(".mur-sidebar-rename-input")!;
+		input.value = "Draft";
+		input.setSelectionRange(1, 4);
+		sidebar.update({ sessions: [{ ...sessions[0], count: 0 }, sessions[1]] });
+		assert.equal(end.isConnected, false);
+		assert.equal(row.querySelector(".mur-sidebar-item-end"), null);
+		assert.equal(document.activeElement, input);
+		assert.equal(input.value, "Draft");
+		assert.equal(input.selectionStart, 1);
+		assert.equal(input.selectionEnd, 4);
+		sidebar.update({ sessions: [sessions[1]] });
+		assert.equal(end.isConnected, false);
+		assert.equal(container.querySelectorAll(".mur-sidebar-item-end").length, 0);
+		sidebar.destroy();
+		assert.equal(container.querySelector(".mur-sidebar-item-end"), null);
+	} finally {
+		sidebar.destroy();
+	}
+});
+
+test("row content explicitly preserves, replaces and removes even empty elements without a wrapper", () => {
+	const container = installDom();
+	const received: (HTMLElement | null)[] = [];
+	const sidebar = new Sidebar<SidebarSession & { show: boolean; replace?: boolean }>({
+		container,
+		renderItemEnd: (session, current) => {
+			received.push(current);
+			if (!session.show) return null;
+			if (current && !session.replace) return current;
+			const dot = document.createElement("span");
+			dot.className = "app-dot";
+			dot.setAttribute("role", "img");
+			dot.setAttribute("aria-label", "New activity");
+			return dot;
+		},
+	});
+	try {
+		const update = (show: boolean, replace = false) =>
+			sidebar.update({ sessions: [{ id: "a", title: "One", show, replace }] });
+		update(true);
+		const link = container.querySelector(".mur-sidebar-item-link")!;
+		const first = link.querySelector<HTMLElement>(".app-dot")!;
+		assert.ok(first);
+		assert.equal(first.parentElement, link);
+		assert.equal(first.childNodes.length, 0);
+		assert.ok(first.classList.contains("mur-sidebar-item-end"));
+		assert.equal(link.children.length, 2);
+		assert.equal(received.at(-1), null);
+		update(true);
+		assert.equal(received.at(-1), first);
+		assert.equal(link.lastElementChild, first);
+		update(true, true);
+		const second = link.lastElementChild;
+		assert.notEqual(second, first);
+		assert.equal(first.isConnected, false);
+		update(false);
+		assert.equal(received.at(-1), second);
+		assert.equal(link.children.length, 1);
+		sidebar.setActive("a");
+		assert.equal(received.at(-1), null);
+		update(true);
+		assert.equal(received.at(-1), null);
+		assert.notEqual(link.lastElementChild, second);
+	} finally {
+		sidebar.destroy();
+	}
 });
 
 test("failed or late rename acknowledgement cannot overwrite newer server data or a reused ID", async () => {
