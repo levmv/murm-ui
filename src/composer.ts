@@ -4,6 +4,7 @@ export type {
 	ComposerContext,
 	ComposerExtension,
 	ComposerPlugin,
+	InsertTextOptions,
 	SubmitCommand,
 } from "./core/composer-types";
 export { type ChatLabels, defaultLabels } from "./labels";

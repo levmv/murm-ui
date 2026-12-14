@@ -1,0 +1,183 @@
+.mur-chat-form.mur-voice-recording,
+.mur-chat-form.mur-voice-recording:focus-within {
+	border-color: var(--mur-voice-accent, var(--mur-danger));
+}
+
+.mur-chat-form.mur-voice-recording {
+	flex-wrap: wrap;
+}
+
+.mur-chat-form.mur-voice-recording .mur-attach-btn {
+	display: none;
+}
+
+.mur-chat-form.mur-voice-recording .mur-chat-input {
+	flex: 1 0 100%;
+	opacity: 0.65;
+	cursor: default;
+}
+
+.mur-chat-form.mur-voice-recording-empty .mur-chat-input {
+	display: none;
+}
+
+.mur-chat-form.mur-voice-transcribing .mur-chat-input {
+	color: var(--mur-text-muted);
+	cursor: default;
+}
+
+.mur-chat-form.mur-voice-transcribing .mur-chat-input::placeholder {
+	color: var(--mur-text-secondary);
+	opacity: 1;
+}
+
+/* Keep the mic icon steady when shifting from primary to secondary on the first keystroke. */
+.mur-form-icon-btn.mur-voice-btn {
+	transition: none;
+}
+
+.mur-voice-btn svg,
+.mur-voice-cancel-btn svg,
+.mur-voice-done-btn svg {
+	width: 19px;
+	height: 19px;
+}
+
+.mur-form-icon-btn.mur-voice-btn-primary {
+	background-color: var(--mur-primary);
+	color: var(--mur-inverse-text);
+}
+
+.mur-form-icon-btn.mur-voice-btn-primary:hover:not(:disabled) {
+	background-color: var(--mur-primary);
+	color: var(--mur-inverse-text);
+	opacity: 0.85;
+}
+
+.mur-form-icon-btn.mur-voice-btn-primary:disabled {
+	background-color: var(--mur-hover-bg);
+	color: var(--mur-text-muted);
+	opacity: 1;
+}
+
+.mur-voice-controls {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-shrink: 0;
+}
+
+.mur-chat-form.mur-voice-recording .mur-voice-controls {
+	flex: 1 0 100%;
+	min-width: 0;
+}
+
+.mur-voice-live {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	flex: 1;
+	min-width: 0;
+	height: 36px;
+	padding: 0 2px;
+}
+
+.mur-voice-wave {
+	display: block;
+	flex: 1;
+	min-width: 0;
+	width: 100%;
+	height: 30px;
+	color: var(--mur-voice-accent, var(--mur-danger));
+}
+
+.mur-voice-timer {
+	font-size: 13px;
+	font-weight: 500;
+	font-variant-numeric: tabular-nums;
+	color: var(--mur-text-secondary);
+	min-width: 34px;
+	text-align: right;
+	flex-shrink: 0;
+}
+
+.mur-voice-timer.mur-voice-near-limit {
+	color: var(--mur-voice-accent, var(--mur-danger));
+}
+
+.mur-form-icon-btn.mur-voice-done-btn {
+	background-color: var(--mur-voice-accent, var(--mur-danger));
+	color: var(--mur-voice-accent-text, var(--mur-inverse-text));
+	animation: mur-voice-pulse 1.8s ease-in-out infinite;
+}
+
+.mur-form-icon-btn.mur-voice-done-btn:disabled {
+	background-color: var(--mur-hover-bg);
+	color: var(--mur-text-muted);
+	animation: none;
+	opacity: 1;
+}
+
+.mur-form-icon-btn.mur-voice-done-btn:hover:not(:disabled) {
+	background-color: var(--mur-voice-accent-hover, var(--mur-voice-accent, var(--mur-danger)));
+	color: var(--mur-voice-accent-text, var(--mur-inverse-text));
+	opacity: var(--mur-voice-accent-hover-opacity, 0.9);
+}
+
+@keyframes mur-voice-pulse {
+	0%,
+	100% {
+		box-shadow: 0 0 0 0 var(--mur-voice-pulse, var(--mur-danger-border));
+	}
+	50% {
+		box-shadow: 0 0 0 5px transparent;
+	}
+}
+
+.mur-form-icon-btn.mur-voice-busy-btn,
+.mur-form-icon-btn.mur-voice-busy-btn:disabled {
+	cursor: default;
+	opacity: 1;
+	background-color: var(--mur-hover-bg);
+	color: var(--mur-text);
+}
+
+.mur-voice-spinner {
+	width: 16px;
+	height: 16px;
+	border: 2px solid var(--mur-border);
+	border-top-color: var(--mur-text);
+	border-radius: 50%;
+	animation: mur-voice-spin 0.75s linear infinite;
+}
+
+@keyframes mur-voice-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+.mur-voice-btn[hidden],
+.mur-voice-controls[hidden],
+.mur-voice-live[hidden],
+.mur-voice-done-btn[hidden],
+.mur-voice-busy-btn[hidden] {
+	display: none;
+}
+
+@media (max-width: 768px) {
+	.mur-voice-controls {
+		gap: 6px;
+	}
+
+	.mur-voice-live {
+		gap: 8px;
+		padding: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.mur-form-icon-btn.mur-voice-done-btn {
+		animation: none;
+	}
+}

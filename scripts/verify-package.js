@@ -14,6 +14,7 @@ const plugins = {
 	settings: ["SettingsPlugin"],
 	thinking: ["ThinkingPlugin", "thinking"],
 	tools: ["ToolsPlugin", "tools"],
+	voice: ["VoiceInputPlugin", "voiceSupported", "mergeDictation", "defaultVoiceInputLabels"],
 };
 const coreCss = ["view", "composer", "base", "dropdown", "feed", "input", "sidebar"].map(
 	(name) => `dist/styles/${name}.css`,
@@ -38,8 +39,9 @@ try {
 		consumerFile,
 		`import { ChatView, type Message } from "murm-ui";
 import { renderMarkdown, type ActionButtonDef, type MessageActionContext, type MarkdownOptions } from "murm-ui/view";
-import { Composer } from "murm-ui/composer";
+import { Composer, type ComposerPlugin, type InsertTextOptions } from "murm-ui/composer";
 import { highlight } from "murm-ui/highlighter";
+import { VoiceInputPlugin, voiceSupported, type VoiceInputPluginConfig } from "murm-ui/plugins/voice";
 const message: Message = { id: "reply", role: "assistant", blocks: [] };
 const markdown: MarkdownOptions = { parse: (text) => text, decorate: (root, context) => { root.querySelector("code")?.setAttribute("data-message", context.message.id); } };
 const action: ActionButtonDef = { id: "copy", title: "Copy", iconHtml: "", onClick: (context: MessageActionContext) => { console.log(context.message); } };
@@ -48,7 +50,11 @@ view.setConversation({ id: "chat", messages: [message] });
 view.apply({ conversationId: "chat", changes: [{ type: "message.state", messageId: "reply", activity: "Searching…" }] });
 await view.whenRendered();
 await renderMarkdown("Text", { message: view.state.messages[0], markdown, highlighter: highlight });
-new Composer({ container: "#input", onSubmit: command => { console.log(command.text); } });`,
+const insertOpts: InsertTextOptions = { start: 0, end: 0, cursor: 2, focus: false };
+const extPlugin: ComposerPlugin = { name: "ext", mountComposer: (ctx) => ({ hidesSendButton: () => !ctx.hasContent && !ctx.isStopAction, update() { void ctx.textRevision; if (!ctx.hasContent) ctx.insertText("hi", insertOpts); else ctx.refresh(); }, destroy() {} }) };
+const voiceConfig: VoiceInputPluginConfig = { onTranscribe: async ({ audio, durationMs, signal }) => { void audio; void durationMs; void signal; return ""; } };
+const voicePlugins = voiceSupported() ? [VoiceInputPlugin(voiceConfig)] : [];
+new Composer({ container: "#input", plugins: [extPlugin, ...voicePlugins], onSubmit: command => { console.log(command.text); } });`,
 	);
 	const program = ts.createProgram([consumerFile], {
 		strict: true,
@@ -102,7 +108,7 @@ await bundle(`export {
 const view = await bundle('export { ChatView, ConversationModel } from "murm-ui/view";');
 exclude(
 	view,
-	/chat-engine|session-manager|components\/composer|plugins\/attachment|core\/providers\/|core\/storage\/|\.css$/,
+	/chat-engine|session-manager|components\/composer|plugins\/attachment|plugins\/voice|core\/providers\/|core\/storage\/|\.css$/,
 	"standalone view",
 );
 const markdown = await bundle('export { renderMarkdown } from "murm-ui/view";');
@@ -110,7 +116,7 @@ exclude(markdown, /components\/|view\/chat-view|core\/|\.css$/, "offscreen Markd
 const composer = await bundle('export { Composer } from "murm-ui/composer";');
 exclude(
 	composer,
-	/marked|chat-engine|session-manager|components\/feed|plugins\/attachment|view\/chat-view|core\/providers\/|core\/storage\/|\.css$/,
+	/marked|chat-engine|session-manager|components\/feed|plugins\/attachment|plugins\/voice|view\/chat-view|core\/providers\/|core\/storage\/|\.css$/,
 	"standalone composer",
 );
 const sidebar = await bundle('export { Sidebar } from "murm-ui/sidebar";');
@@ -138,6 +144,9 @@ await bundle(
 const attachment = await bundle('export { AttachmentPlugin } from "murm-ui/plugins/attachment";');
 assert(attachment.has("dist/plugins/attachment/attachment.css"), "AttachmentPlugin must include its CSS");
 exclude(attachment, /^dist\/plugins\/(?!attachment\/)/, "AttachmentPlugin import");
+const voice = await bundle('export { VoiceInputPlugin } from "murm-ui/plugins/voice";');
+assert(voice.has("dist/plugins/voice/voice.css"), "VoiceInputPlugin must include its CSS");
+exclude(voice, /^dist\/plugins\/(?!voice\/)/, "VoiceInputPlugin import");
 
 await bundle(`
 	export { highlight } from "murm-ui/highlighter";
@@ -148,6 +157,7 @@ await bundle(`
 	import "murm-ui/highlighter/theme.css";
 	import "murm-ui/styles/view.css";
 	import "murm-ui/plugins/tools/tools.css";
+	import "murm-ui/plugins/voice/voice.css";
 `);
 
 // These entries must also load in Node, without CSS loaders or browser globals.

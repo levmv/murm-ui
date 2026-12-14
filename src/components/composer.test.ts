@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, type TestContext, test } from "node:test";
 import { JSDOM } from "jsdom";
-import type { SubmitCommand } from "../core/composer-types";
+import type { ComposerContext, ComposerPlugin, SubmitCommand } from "../core/composer-types";
 import type { ContentBlock } from "../core/types";
 import { AttachmentPlugin, type AttachmentPluginConfig } from "../plugins/attachment/attachment-plugin";
 import { Composer, type ComposerConfig } from "./composer";
@@ -9,7 +9,11 @@ import { Composer, type ComposerConfig } from "./composer";
 const dom = new JSDOM();
 after(() => dom.window.close());
 
-function setup(t: TestContext, config: Omit<ComposerConfig, "container"> & Pick<AttachmentPluginConfig, "onAttach">) {
+function setup(
+	t: TestContext,
+	config: Omit<ComposerConfig, "container"> &
+		Pick<AttachmentPluginConfig, "onAttach"> & { extraPlugins?: ComposerPlugin[] },
+) {
 	dom.window.document.body.innerHTML = '<div id="host"></div>';
 	const globals: Record<string, unknown> = {
 		window: dom.window,
@@ -20,9 +24,13 @@ function setup(t: TestContext, config: Omit<ComposerConfig, "container"> & Pick<
 	for (const [key, value] of Object.entries(globals))
 		Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
 	const host = document.getElementById("host")!;
-	const { onAttach, ...options } = config;
+	const { onAttach, extraPlugins, plugins, ...options } = config;
 	const attachments = AttachmentPlugin({ onAttach });
-	const composer = new Composer({ container: host, plugins: [attachments], ...options });
+	const composer = new Composer({
+		container: host,
+		plugins: plugins ?? [attachments, ...(extraPlugins ?? [])],
+		...options,
+	});
 	composer.setConversation("a");
 	t.after(() => {
 		composer.destroy();
@@ -477,4 +485,225 @@ test("textarea fallback obeys CSS max-height and adoption preserves its accessib
 	assert.equal(host.querySelector("textarea")!.hasAttribute("aria-label"), false);
 	assert.equal(host.querySelector('input[type="file"]'), null);
 	assert.equal(host.querySelector(".mur-attachment-previews"), null);
+});
+
+test("extensions receive update on hasContent and isStopAction transitions, not per keystroke", async (t) => {
+	const snapshots: { hasContent: boolean; isStopAction: boolean }[] = [];
+	const spy: ComposerPlugin = {
+		name: "spy",
+		mountComposer(context) {
+			return {
+				update() {
+					snapshots.push({ hasContent: context.hasContent, isStopAction: context.isStopAction });
+				},
+				destroy() {},
+			};
+		},
+	};
+	const { composer, host, attachments } = setup(t, {
+		onAttach: () => ref(),
+		extraPlugins: [spy],
+		onSubmit() {},
+		onStop() {},
+	});
+	snapshots.length = 0;
+
+	const input = host.querySelector("textarea")!;
+	input.value = "a";
+	input.dispatchEvent(new dom.window.Event("input"));
+	assert.deepEqual(snapshots, [{ hasContent: true, isStopAction: false }]);
+
+	// Subsequent keystrokes keep hasContent true and must not notify extensions.
+	for (const text of ["ab", "abc"]) {
+		input.value = text;
+		input.dispatchEvent(new dom.window.Event("input"));
+	}
+	assert.equal(snapshots.length, 1);
+
+	input.value = "";
+	input.dispatchEvent(new dom.window.Event("input"));
+	assert.deepEqual(snapshots.at(-1), { hasContent: false, isStopAction: false });
+
+	await attachments.attachFiles([file()]);
+	assert.deepEqual(snapshots.at(-1), { hasContent: true, isStopAction: false });
+	const countAfterAttach = snapshots.length;
+
+	attachments.removeAttachment(attachments.getDraft()[0].id);
+	assert.equal(snapshots.length, countAfterAttach + 1);
+	assert.deepEqual(snapshots.at(-1), { hasContent: false, isStopAction: false });
+
+	composer.setCapabilities({ canStop: true });
+	assert.deepEqual(snapshots.at(-1), { hasContent: false, isStopAction: true });
+
+	input.value = "follow-up";
+	input.dispatchEvent(new dom.window.Event("input"));
+	assert.deepEqual(snapshots.at(-1), { hasContent: true, isStopAction: false });
+
+	await composer.submit();
+	assert.deepEqual(snapshots.at(-1), { hasContent: false, isStopAction: true });
+});
+
+test("hidesSendButton and refresh control primary button visibility without changing retry identity", async (t) => {
+	let blocked = false;
+	let hideSend = true;
+	let ctx!: ComposerContext;
+	const plugin: ComposerPlugin = {
+		name: "primary-action",
+		mountComposer(context) {
+			ctx = context;
+			return {
+				isBlocked: () => blocked,
+				hidesSendButton: () => hideSend && !context.hasContent && !context.isStopAction,
+				destroy() {},
+			};
+		},
+	};
+	const ids: string[] = [];
+	const { composer, host } = setup(t, {
+		plugins: [plugin],
+		onSubmit: (command) => {
+			ids.push(command.clientRequestId);
+			return false;
+		},
+	});
+
+	const sendBtn = host.querySelector<HTMLButtonElement>(".mur-send-btn")!;
+	assert.equal(sendBtn.hidden, true);
+
+	const initialTextRev = ctx.textRevision;
+	composer.setDraft("Hello");
+	assert.equal(ctx.textRevision, initialTextRev + 1);
+	assert.equal(sendBtn.hidden, false);
+	await composer.submit();
+
+	// Pure UI refresh toggles blocking and visibility without changing clientRequestId or textRevision.
+	composer.setDraft("");
+	assert.equal(sendBtn.hidden, true);
+	hideSend = false;
+	ctx.refresh();
+	assert.equal(sendBtn.hidden, false);
+
+	composer.setDraft("Retry me");
+	const retryRev = ctx.textRevision;
+	ids.length = 0;
+	await composer.submit();
+	blocked = true;
+	ctx.refresh();
+	assert.equal(sendBtn.disabled, true);
+	blocked = false;
+	ctx.refresh();
+	assert.equal(sendBtn.disabled, false);
+	assert.equal(ctx.textRevision, retryRev);
+	await composer.submit();
+	assert.equal(ids[0], ids[1]);
+
+	// Adopted single-child footer wrapper hides with Send and restores on destroy; multi-child wrapper stays visible.
+	composer.destroy();
+	hideSend = true;
+	host.innerHTML =
+		'<form class="mur-chat-form"><textarea class="mur-chat-input"></textarea><div class="mur-form-footer-right"><button type="submit" class="mur-send-btn"></button></div></form>';
+	const adopted = new Composer({
+		container: host,
+		form: host.querySelector("form")!,
+		plugins: [plugin],
+		onSubmit() {},
+	});
+	t.after(() => adopted.destroy());
+	adopted.setConversation("a");
+	const adoptedSend = host.querySelector<HTMLButtonElement>(".mur-send-btn")!;
+	const wrapper = host.querySelector<HTMLElement>(".mur-form-footer-right")!;
+	assert.equal(adoptedSend.hidden, true);
+	assert.equal(wrapper.hidden, true);
+	adopted.destroy();
+	assert.equal(adoptedSend.hidden, false);
+	assert.equal(wrapper.hidden, false);
+
+	host.innerHTML =
+		'<form class="mur-chat-form"><textarea class="mur-chat-input"></textarea><div class="mur-form-footer-right"><button type="button" class="extra"></button><button type="submit" class="mur-send-btn"></button></div></form>';
+	const multi = new Composer({
+		container: host,
+		form: host.querySelector("form")!,
+		plugins: [plugin],
+		onSubmit() {},
+	});
+	t.after(() => multi.destroy());
+	multi.setConversation("a");
+	assert.equal(host.querySelector<HTMLButtonElement>(".mur-send-btn")!.hidden, true);
+	assert.equal(host.querySelector<HTMLElement>(".mur-form-footer-right")!.hidden, false);
+});
+
+test("context.insertText splices ranges, updates draft and height, dispatches input, and respects pointer focus", async (t) => {
+	let ctx!: ComposerContext;
+	const plugin: ComposerPlugin = {
+		name: "inserter",
+		mountComposer(context) {
+			ctx = context;
+			return { destroy() {} };
+		},
+	};
+	const ids: string[] = [];
+	const { composer, host } = setup(t, {
+		plugins: [plugin],
+		onSubmit: (command) => {
+			ids.push(command.clientRequestId);
+			return false;
+		},
+	});
+
+	const input = host.querySelector("textarea")!;
+	Object.defineProperty(input, "scrollHeight", { value: 96, configurable: true });
+	const observedDrafts: string[] = [];
+	input.addEventListener("input", () => {
+		observedDrafts.push(composer.getDraft());
+	});
+
+	composer.setDraft("Hello world");
+	input.setSelectionRange(6, 11);
+	ctx.insertText("Murm");
+	assert.equal(input.value, "Hello Murm");
+	assert.equal(composer.getDraft(), "Hello Murm");
+	assert.equal(input.style.height, "96px");
+	assert.deepEqual(observedDrafts, ["Hello Murm"]);
+	assert.equal(dom.window.document.activeElement, input);
+	assert.equal(input.selectionStart, 10);
+	assert.equal(input.selectionEnd, 10);
+
+	// Explicit start without end inserts at start without removing text, and custom cursor positions caret.
+	ctx.insertText(" dear", { start: 5, cursor: 8 });
+	assert.equal(input.value, "Hello dear Murm");
+	assert.equal(input.selectionStart, 8);
+
+	// Draft revision bumps so a retried submit gets a fresh clientRequestId.
+	await composer.submit();
+	ctx.insertText("!", { start: 15, end: 15 });
+	await composer.submit();
+	assert.notEqual(ids[0], ids[1]);
+
+	// Coarse pointers skip focusing to avoid popping up a touch keyboard.
+	input.blur();
+	const prevMatchMedia = dom.window.matchMedia;
+	dom.window.matchMedia = (query: string) =>
+		({
+			matches: !query.includes("pointer: fine"),
+			media: query,
+			onchange: null,
+			addEventListener() {},
+			removeEventListener() {},
+			addListener() {},
+			removeListener() {},
+			dispatchEvent: () => false,
+		}) as MediaQueryList;
+	t.after(() => {
+		dom.window.matchMedia = prevMatchMedia;
+	});
+	ctx.insertText("?", { start: 16, end: 16 });
+	assert.equal(input.value, "Hello dear Murm!?");
+	assert.notEqual(dom.window.document.activeElement, input);
+
+	// Explicit focus: true overrides coarse pointer detection; read-only mode blocks insertText.
+	ctx.insertText(" ok", { start: 17, end: 17, focus: true });
+	assert.equal(dom.window.document.activeElement, input);
+	composer.setCapabilities({ canSubmit: false, canEdit: false });
+	ctx.insertText(" blocked");
+	assert.equal(composer.getDraft(), "Hello dear Murm!? ok");
 });

@@ -18,6 +18,17 @@ export interface SubmitCommand {
 	signal: AbortSignal;
 }
 
+export interface InsertTextOptions {
+	/** Start offset in the current draft to replace. Defaults to the input's selectionStart (or end). */
+	start?: number;
+	/** End offset in the current draft to replace. Defaults to the input's selectionEnd (or start). */
+	end?: number;
+	/** Resulting caret position. Defaults to the end of the inserted text. */
+	cursor?: number;
+	/** Whether to focus the input and move the caret. Defaults to true on fine-pointer devices. */
+	focus?: boolean;
+}
+
 export interface ComposerContext {
 	readonly container: HTMLElement;
 	readonly form: HTMLFormElement;
@@ -25,8 +36,16 @@ export interface ComposerContext {
 	readonly labels: Readonly<ChatLabels>;
 	readonly conversationId: string;
 	readonly canEdit: boolean;
+	readonly hasContent: boolean;
+	readonly isStopAction: boolean;
+	/** Monotonic version incremented whenever the active conversation's draft text changes. */
+	readonly textRevision: number;
 	/** Call when plugin draft content changes, including asynchronous results. */
 	changed(conversationId?: string): void;
+	/** Refresh composer controls when extension UI state changes without editing the draft. */
+	refresh(): void;
+	/** Insert or replace text in the active draft, updating height, state and cursor. */
+	insertText(text: string, options?: InsertTextOptions): void;
 }
 
 export interface ComposerExtension {
@@ -34,6 +53,8 @@ export interface ComposerExtension {
 	update?(): void;
 	hasContent?(): boolean;
 	isBlocked?(): boolean;
+	/** Hide the built-in send/stop button while this extension owns the primary action slot. */
+	hidesSendButton?(): boolean;
 	/** Capture submitted blocks and clear only that captured draft on acceptance. */
 	collect?(): { blocks: ContentBlock[]; accept(): void };
 	destroy(): void;

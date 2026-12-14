@@ -166,6 +166,7 @@ Pass an array to `ChatView.plugins` or `Composer.plugins`, or an `(engine) => pl
 | Import | Plugin | Purpose |
 | --- | --- | --- |
 | `attachment` | `AttachmentPlugin` | File picking, paste/drop, uploads and previews |
+| `voice` | `VoiceInputPlugin` | Voice dictation into the draft |
 | `tools` | `ToolsPlugin` | Tool calls and their results |
 | `thinking` | `ThinkingPlugin` | Expandable reasoning |
 | `agent-thinking` | `AgentThinkingPlugin` | Inline reasoning preview; an alternative to `ThinkingPlugin` |
@@ -183,6 +184,12 @@ Agent runs default to `agentRunCollapse: "machinery"`: technical steps fold unde
 
 Pending uploads and failed attachments block submission until resolved or removed. `attachFiles(files)`, `removeAttachment(id)`, `getDraft(id?)` and `setDraft(blocks, id?)` let the application manage the queue.
 
+### Voice input
+
+`VoiceInputPlugin({ onTranscribe })` adds voice dictation to `Composer` and `ChatUI`. Supply `onTranscribe({ conversationId, audio, durationMs, signal })`, returning text to insert at the cursor. `voiceSupported()` reports browser support; unsupported browsers leave the composer unchanged.
+
+`maxDurationSec` defaults to 120; `onNotice`, `onError`, `canHandleEscape`, `soundCues` and `labels` customize feedback, `Escape` handling, cues and strings. Override `--mur-voice-*` variables for recording colors.
+
 ### Custom plugins
 
 A display plugin provides `renderers: [{ matches, mount }]`. The first `matches(block, message)` returning `true` owns the block. `mount(container)` returns `update(block, context)` and `destroy()`: update controls in place and release resources on destruction. See the [card example](https://github.com/levmv/murm-ui/blob/main/example/next/card.ts). Plugin, renderer and action types are exported from `murm-ui/view`.
@@ -191,7 +198,7 @@ Unclaimed text uses built-in Markdown. Renderer context includes the message, tr
 
 `getActionButtons(message, labels)` adds message actions. Keep action IDs stable and derive buttons from the current message; definitions refresh for completed-message changes and when streaming finishes. Set `mutates: false` for actions such as copying that remain available in read-only views.
 
-Input plugins implement `mountComposer(context)`. The returned extension can provide `hasContent`, `isBlocked` and `collect()`, plus `destroy()`. `collect` returns `{ blocks, accept }`; clear the captured draft in `accept`. Call `context.changed()` when plugin input changes. Create a separate plugin instance for each composer.
+Input plugins implement `mountComposer(context)`. The returned extension can provide `update`, `hasContent`, `isBlocked`, `hidesSendButton` and `collect()`, plus `destroy()`. `context` exposes `hasContent`, `isStopAction`, `textRevision`, `changed()`, `refresh()` and `insertText(text, options?)` alongside the form, input and editing state. `collect` returns `{ blocks, accept }`; clear the captured draft in `accept`. Call `context.changed()` when plugin draft content changes, or `context.refresh()` for UI-only state changes. Create a separate plugin instance for each composer.
 
 `ChatUI` also runs `onMount` and `beforeSubmit` hooks for engine integration and request preparation. Standalone components only run their relevant display/input hooks.
 

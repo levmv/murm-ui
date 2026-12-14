@@ -124,6 +124,10 @@
 	display: block;
 }
 
+.mur-chat-form [hidden] {
+	display: none;
+}
+
 @media (max-width: 768px) {
 	.mur-chat-empty .mur-chat-form-container {
 		position: absolute;

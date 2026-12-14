@@ -3,6 +3,7 @@ import type {
 	ComposerContext,
 	ComposerExtension,
 	ComposerPlugin,
+	InsertTextOptions,
 	SubmitCommand,
 } from "../core/composer-types";
 import { type ChatLabels, defaultLabels } from "../labels";
@@ -39,6 +40,7 @@ export class Composer {
 	private readonly form: HTMLFormElement;
 	private readonly input: HTMLTextAreaElement;
 	private readonly sendButton: HTMLButtonElement;
+	private readonly sendWrapper?: HTMLElement;
 	private readonly labels: Readonly<ChatLabels>;
 	private readonly errorEl: HTMLElement;
 	private readonly drafts = new Map<string, DraftState>();
@@ -47,6 +49,9 @@ export class Composer {
 	private conversationId = "";
 	private capabilities: ComposerCapabilities = { canSubmit: true, canStop: false };
 	private hasText = false;
+	private lastHasContent = false;
+	private lastIsStopAction = false;
+	private syncing = false;
 	private epoch = 0;
 	private destroyed = false;
 	private readonly ownsElement: boolean;
@@ -71,6 +76,11 @@ export class Composer {
 			]);
 		this.input = queryOrThrow<HTMLTextAreaElement>(this.form, ".mur-chat-input");
 		this.sendButton = queryOrThrow<HTMLButtonElement>(this.form, ".mur-send-btn");
+		let sendSlot: HTMLElement = this.sendButton;
+		while (sendSlot.parentElement && sendSlot.parentElement !== this.form) {
+			sendSlot = sendSlot.parentElement;
+		}
+		this.sendWrapper = sendSlot !== this.sendButton ? sendSlot : undefined;
 		if (
 			!this.input.hasAttribute("aria-label") &&
 			!this.input.hasAttribute("aria-labelledby") &&
@@ -98,10 +108,25 @@ export class Composer {
 			get canEdit() {
 				return composer.canEdit;
 			},
+			get hasContent() {
+				return composer.hasContent();
+			},
+			get isStopAction() {
+				return composer.isStopAction();
+			},
+			get textRevision() {
+				return composer.draftState().textRevision;
+			},
 			changed(id = composer.conversationId) {
 				if (composer.destroyed) return;
 				composer.draftState(id).revision++;
-				if (id === composer.conversationId) composer.syncButton();
+				if (id === composer.conversationId) composer.syncControls();
+			},
+			refresh() {
+				if (!composer.destroyed) composer.syncControls();
+			},
+			insertText(text, options) {
+				composer.insertText(text, options);
 			},
 		};
 		for (const plugin of config.plugins ?? []) {
@@ -236,8 +261,13 @@ export class Composer {
 		}
 		this.extensions.length = 0;
 		this.drafts.clear();
-		if (this.ownsElement) this.element.remove();
-		else this.errorEl.remove();
+		if (this.ownsElement) {
+			this.element.remove();
+		} else {
+			this.sendButton.hidden = false;
+			if (this.sendWrapper) this.sendWrapper.hidden = false;
+			this.errorEl.remove();
+		}
 	}
 
 	private get canEdit(): boolean {
@@ -257,7 +287,7 @@ export class Composer {
 		const hadText = this.hasText;
 		this.readText();
 		this.adjustHeight();
-		if (hadText !== this.hasText) this.syncButton();
+		if (hadText !== this.hasText) this.syncControls();
 	};
 
 	private readonly onKeydown = (event: KeyboardEvent) => {
@@ -300,6 +330,35 @@ export class Composer {
 		this.adjustHeight();
 	}
 
+	private insertText(text: string, options?: InsertTextOptions): void {
+		if (this.destroyed || !this.canEdit) return;
+		this.readText();
+		const state = this.draftState();
+		const current = this.input.value;
+		const rawStart = options?.start ?? this.input.selectionStart ?? current.length;
+		const start = clamp(rawStart, 0, current.length);
+		const rawEnd = options?.end ?? (options?.start !== undefined ? start : (this.input.selectionEnd ?? start));
+		const end = clamp(rawEnd, start, current.length);
+		const value = current.slice(0, start) + text + current.slice(end);
+		const cursor = clamp(options?.cursor ?? start + text.length, 0, value.length);
+		state.text = value;
+		state.revision++;
+		state.textRevision++;
+		state.error = undefined;
+		this.setText(value);
+		this.sync();
+		if (this.destroyed) return;
+		const win = this.input.ownerDocument.defaultView;
+		const InputEventCtor = win?.Event ?? Event;
+		this.input.dispatchEvent(new InputEventCtor("input", { bubbles: true }));
+		if (this.destroyed) return;
+		const shouldFocus = options?.focus ?? win?.matchMedia?.("(pointer: fine)").matches ?? !IS_TOUCH_DEVICE;
+		if (shouldFocus) {
+			this.input.focus({ preventScroll: true });
+			this.input.setSelectionRange(cursor, cursor);
+		}
+	}
+
 	private adjustHeight(): void {
 		if (this.supportsFieldSizing) return;
 		this.input.style.height = "auto";
@@ -330,25 +389,59 @@ export class Composer {
 	private syncButton(): void {
 		const stop = this.isStopAction();
 		const label = stop ? this.labels.stop : this.labels.send;
+		const hideSend = this.extensions.some((extension) => extension.hidesSendButton?.());
 		this.sendButton.classList.toggle("mur-generating", stop);
 		this.sendButton.setAttribute("aria-label", label);
 		this.sendButton.title = label;
 		this.sendButton.disabled = stop ? Boolean(this.draftState().stopping) : !this.canSubmit();
+		if (this.sendButton.hidden !== hideSend) this.sendButton.hidden = hideSend;
+		if (this.sendWrapper) {
+			const hideWrapper = hideSend && this.sendWrapper.childElementCount === 1;
+			if (this.sendWrapper.hidden !== hideWrapper) this.sendWrapper.hidden = hideWrapper;
+		}
+	}
+
+	private notifyExtensions(): void {
+		if (this.syncing) return;
+		this.syncing = true;
+		try {
+			this.lastHasContent = this.hasContent();
+			this.lastIsStopAction = this.isStopAction();
+			for (const extension of this.extensions) extension.update?.();
+			if (!this.destroyed) {
+				this.lastHasContent = this.hasContent();
+				this.lastIsStopAction = this.isStopAction();
+			}
+		} finally {
+			this.syncing = false;
+		}
+	}
+
+	private syncControls(): void {
+		if (this.syncing) return;
+		if (this.hasContent() !== this.lastHasContent || this.isStopAction() !== this.lastIsStopAction) {
+			this.notifyExtensions();
+		}
+		if (!this.destroyed) this.syncButton();
 	}
 
 	private sync(): void {
 		const state = this.draftState();
 		this.input.readOnly = !this.canEdit;
 		this.form.setAttribute("aria-busy", String(Boolean(state.pending || state.stopping)));
-		this.syncButton();
 		this.errorEl.hidden = !state.error;
 		if (this.errorEl.textContent !== (state.error ?? "")) this.errorEl.textContent = state.error ?? "";
-		for (const extension of this.extensions) extension.update?.();
+		this.notifyExtensions();
+		if (!this.destroyed) this.syncButton();
 	}
 
 	private assertAlive(): void {
 		if (this.destroyed) throw new Error("Composer has been destroyed");
 	}
+}
+
+function clamp(value: number, min: number, max: number): number {
+	return Math.max(min, Math.min(value, max));
 }
 
 function errorText(error: unknown): string {

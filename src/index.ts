@@ -5,6 +5,7 @@ export type {
 	ComposerContext,
 	ComposerExtension,
 	ComposerPlugin,
+	InsertTextOptions,
 	SubmitCommand,
 } from "./core/composer-types";
 export { ConversationModel } from "./core/conversation";
